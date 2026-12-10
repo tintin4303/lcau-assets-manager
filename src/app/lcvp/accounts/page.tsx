@@ -29,6 +29,7 @@ export default function LCVPTeamPage() {
   const [assignments, setAssignments] = useState<CategoryHolderAssignment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   // Account Add / Edit Modal
@@ -100,6 +101,7 @@ export default function LCVPTeamPage() {
 
   const handleOpenCreateAccount = () => {
     setEditingAccount(null);
+    setModalError(null);
     setFormName('');
     setFormEmail('');
     setFormPassword('');
@@ -111,6 +113,7 @@ export default function LCVPTeamPage() {
 
   const handleOpenEditAccount = (acc: AccountRecord) => {
     setEditingAccount(acc);
+    setModalError(null);
     setFormName(acc.name);
     setFormEmail(acc.email);
     setFormPassword('');
@@ -125,7 +128,7 @@ export default function LCVPTeamPage() {
     if (!isLCVP) return;
 
     setSaving(true);
-    setError(null);
+    setModalError(null);
 
     try {
       const res = await fetch('/api/lcvp/accounts', {
@@ -145,13 +148,17 @@ export default function LCVPTeamPage() {
       });
 
       const data = await res.json();
+      if (res.status === 401) {
+        await logout();
+        throw new Error('Session expired. Please sign in again.');
+      }
       if (!res.ok) throw new Error(data.error || 'Failed to save account');
 
       showToast(editingAccount ? `Updated ${formEmail}` : `Added ${formEmail}`);
       setIsAccountModalOpen(false);
       await fetchAll();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Save failed');
+      setModalError(err instanceof Error ? err.message : 'Save failed');
     } finally {
       setSaving(false);
     }
@@ -183,10 +190,11 @@ export default function LCVPTeamPage() {
   };
 
   const handleOpenEditHolder = (item: CategoryHolderAssignment) => {
+    setModalError(null);
     setEditingHolder(item);
     setHolderName(item.holderName);
     setHolderEmail(item.holderEmail);
-    setStorageLocation(item.storageLocation);
+    setStorageLocation(item.storageLocation || 'Student Lounge');
   };
 
   const handleSaveHolder = async (e: React.FormEvent) => {
@@ -194,7 +202,7 @@ export default function LCVPTeamPage() {
     if (!editingHolder || !isLCVP) return;
 
     setSavingHolder(true);
-    setError(null);
+    setModalError(null);
 
     try {
       const res = await fetch('/api/lcvp/holders', {
@@ -212,13 +220,17 @@ export default function LCVPTeamPage() {
       });
 
       const data = await res.json();
+      if (res.status === 401) {
+        await logout();
+        throw new Error('Session expired. Please sign in again.');
+      }
       if (!res.ok) throw new Error(data.error || 'Failed to update assignment');
 
       showToast(`Updated ${editingHolder.category} holder`);
       setEditingHolder(null);
       await fetchAll();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Update failed');
+      setModalError(err instanceof Error ? err.message : 'Update failed');
     } finally {
       setSavingHolder(false);
     }
@@ -514,6 +526,13 @@ export default function LCVPTeamPage() {
               </div>
 
               <form onSubmit={handleSaveAccount} className="space-y-3.5">
+                {modalError && (
+                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+                    <span>{modalError}</span>
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-xs font-bold text-[#1E252B] mb-1">
                     Name <span className="text-rose-500">*</span>
@@ -652,13 +671,24 @@ export default function LCVPTeamPage() {
               </div>
 
               <form onSubmit={handleSaveHolder} className="space-y-3.5">
+                {modalError && (
+                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+                    <span>{modalError}</span>
+                  </div>
+                )}
+
                 {accounts.length > 0 && (
                   <div>
                     <label className="block text-xs font-bold text-[#1E252B] mb-1">
                       Quick Select from Team
                     </label>
                     <select
-                      value=""
+                      value={
+                        accounts.find(
+                          (a) => a.email.toLowerCase() === holderEmail.trim().toLowerCase()
+                        )?.id || ''
+                      }
                       onChange={(e) => {
                         const match = accounts.find((a) => a.id === e.target.value);
                         if (match) {
@@ -668,7 +698,7 @@ export default function LCVPTeamPage() {
                       }}
                       className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#037EF3] focus:outline-none bg-white text-[#52565E]"
                     >
-                      <option value="">Choose an existing account...</option>
+                      <option value="">Custom or select an account...</option>
                       {accounts
                         .filter((a) => a.status !== 'disabled')
                         .map((a) => (

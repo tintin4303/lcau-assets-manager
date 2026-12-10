@@ -64,7 +64,7 @@ export async function identifyRequest(request: Request): Promise<Identity | null
     id: id || email,
     email,
     name: name || email.split('@')[0],
-    role: resolveUserRole(email, trustedRole),
+    role: await resolveUserRole(email, trustedRole),
   };
 }
 

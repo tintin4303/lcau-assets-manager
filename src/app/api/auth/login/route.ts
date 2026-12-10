@@ -37,7 +37,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const user = getAccounts().find((a) => a.email.toLowerCase() === email.toLowerCase());
+    const accounts = await getAccounts();
+    const user = accounts.find((a) => a.email.toLowerCase() === email.toLowerCase());
     const valid = !!user && !!user.password && (await verifyPassword(password, user.password));
 
     if (!user || !valid) {

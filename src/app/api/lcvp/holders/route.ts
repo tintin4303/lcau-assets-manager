@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server';
 import { verifyRole } from '@/lib/server-auth';
 import { getHolderAssignments, updateHolderAssignment } from '@/lib/holder-storage';
+import { hashPassword } from '@/lib/auth-passwords';
 
 export const dynamic = 'force-dynamic';
 
 const VALID_CATEGORIES = ['Stationary', 'Decoration', 'General'];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DEFAULT_PASSWORD = process.env.DEFAULT_ACCOUNT_PASSWORD || 'LCAU2026!';
 
 export async function GET(request: Request) {
   const auth = await verifyRole(request, ['lcvp']);
@@ -16,7 +18,7 @@ export async function GET(request: Request) {
     );
   }
 
-  return NextResponse.json({ assignments: getHolderAssignments(), userRole: auth.role });
+  return NextResponse.json({ assignments: await getHolderAssignments(), userRole: auth.role });
 }
 
 export async function PUT(request: Request) {
@@ -48,12 +50,16 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: 'Storage location is required.' }, { status: 400 });
     }
 
-    const updated = updateHolderAssignment({
-      category,
-      holderName,
-      holderEmail,
-      storageLocation,
-    });
+    const defaultPwHash = await hashPassword(DEFAULT_PASSWORD);
+    const updated = await updateHolderAssignment(
+      {
+        category,
+        holderName,
+        holderEmail,
+        storageLocation,
+      },
+      defaultPwHash
+    );
 
     return NextResponse.json({ success: true, assignment: updated });
   } catch (err: unknown) {

@@ -19,19 +19,7 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      // 1. Try Supabase Auth first
-      const { data, error: signInError } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-
-      if (!signInError && data?.session) {
-        router.push('/');
-        router.refresh();
-        return;
-      }
-
-      // 2. Check custom user table with bcrypt verification
+      // 1. Check built-in RBAC accounts first (fast, persistent in Google Sheets)
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -40,6 +28,8 @@ export default function LoginPage() {
       const customData = await res.json();
 
       if (res.ok && customData.success) {
+        // Clear any leftover Supabase session so it never shadows custom RBAC auth
+        await supabase.auth.signOut().catch(() => undefined);
         localStorage.setItem(
           'lcau_custom_auth',
           JSON.stringify({ user: customData.user, token: customData.token })
@@ -49,7 +39,24 @@ export default function LoginPage() {
         return;
       }
 
-      throw new Error(customData.error || signInError?.message || 'Invalid login credentials.');
+      if (res.status === 429 || res.status === 403) {
+        throw new Error(customData.error || 'Sign-in blocked.');
+      }
+
+      // 2. Fallback to Supabase Auth if configured
+      const { data, error: signInError } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+
+      if (!signInError && data?.session) {
+        localStorage.removeItem('lcau_custom_auth');
+        router.push('/');
+        router.refresh();
+        return;
+      }
+
+      throw new Error(customData.error || 'Incorrect email or password.');
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Invalid login credentials.';
       setError(message);

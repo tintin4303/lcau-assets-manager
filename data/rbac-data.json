@@ -5,21 +5,21 @@
       "holderName": "Tin",
       "holderEmail": "nyunttin@aiesec.net",
       "storageLocation": "Student Lounge Locker 4A",
-      "lastUpdated": "2026-11-17T16:15:44.854Z"
+      "lastUpdated": "2026-12-10T14:37:00.000Z"
     },
     "Decoration": {
       "category": "Decoration",
-      "holderName": "Alyssa Intawong",
-      "holderEmail": "alyssa.intawong@aiesec.net",
+      "holderName": "Khin La Pyae Won",
+      "holderEmail": "khinlapyaewon@aiesec.net",
       "storageLocation": "Student Lounge Cabinet 2",
-      "lastUpdated": "2026-11-17T16:15:44.854Z"
+      "lastUpdated": "2026-12-10T14:37:00.000Z"
     },
     "General": {
       "category": "General",
-      "holderName": "Tin",
-      "holderEmail": "nyunttin@aiesec.net",
+      "holderName": "Thaw Thaw Theint Thu",
+      "holderEmail": "thawthawtheintthu@aiesec.net",
       "storageLocation": "Student Lounge Locker 4A",
-      "lastUpdated": "2026-11-17T16:15:44.854Z"
+      "lastUpdated": "2026-12-10T14:37:00.000Z"
     }
   },
   "accounts": [
@@ -40,6 +40,26 @@
       "password": "$2b$10$sIgWcMhfVtqptENtmH5Rk.HpsbGP1pwu9FgL2r/p41LjWRiiSLuaK",
       "role": "lcvp",
       "createdAt": "2026-09-01T00:00:00Z",
+      "status": "active"
+    },
+    {
+      "id": "acc-3",
+      "email": "khinlapyaewon@aiesec.net",
+      "name": "Khin La Pyae Won",
+      "password": "$2b$10$xA9pzcFTsRMtf0D9AoI6fusZo/W8Yhqkl2P8CNH6YN7etJQwnADv.",
+      "role": "holder",
+      "assignedCategory": "Decoration",
+      "createdAt": "2026-12-10T14:37:00.000Z",
+      "status": "active"
+    },
+    {
+      "id": "acc-4",
+      "email": "thawthawtheintthu@aiesec.net",
+      "name": "Thaw Thaw Theint Thu",
+      "password": "$2b$10$FKomCxGMHUGiJdHfsRUT7OC7IdyNvngs7K7lY2/k/UI.4LcVYNQ9a",
+      "role": "holder",
+      "assignedCategory": "General",
+      "createdAt": "2026-12-10T14:37:00.000Z",
       "status": "active"
     }
   ]

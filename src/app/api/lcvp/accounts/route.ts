@@ -22,7 +22,8 @@ export async function GET(request: Request) {
   const auth = await verifyRole(request, ['lcvp']);
   if (!auth.authorized) return denied(auth.status, auth.error || 'Forbidden');
 
-  return NextResponse.json({ accounts: getAccounts().map(toPublicAccount) });
+  const accounts = await getAccounts();
+  return NextResponse.json({ accounts: accounts.map(toPublicAccount) });
 }
 
 export async function POST(request: Request) {
@@ -55,12 +56,13 @@ export async function POST(request: Request) {
       );
     }
 
-    const existing = getAccounts().find((a) => a.email.toLowerCase() === email);
+    const accounts = await getAccounts();
+    const existing = accounts.find((a) => a.email.toLowerCase() === email);
 
     // Never let the last active LCVP be demoted or disabled (would lock everyone out of admin tools)
     if (existing && existing.role === 'lcvp') {
       const losesLcvp = (role && role !== 'lcvp') || status === 'disabled';
-      if (losesLcvp && countActiveLcvps(existing.id) === 0) {
+      if (losesLcvp && (await countActiveLcvps(existing.id)) === 0) {
         return NextResponse.json(
           { error: 'At least one active LCVP account must remain.' },
           { status: 409 }
@@ -76,7 +78,7 @@ export async function POST(request: Request) {
       hashedPassword = await hashPassword(DEFAULT_PASSWORD);
     }
 
-    const saved = createOrUpdateAccount({
+    const saved = await createOrUpdateAccount({
       email,
       name: name || undefined,
       ...(hashedPassword ? { password: hashedPassword } : {}),
@@ -102,7 +104,8 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: 'Account ID is required.' }, { status: 400 });
     }
 
-    const target = getAccounts().find((a) => a.id === id);
+    const accounts = await getAccounts();
+    const target = accounts.find((a) => a.id === id);
     if (!target) {
       return NextResponse.json({ error: 'Account not found.' }, { status: 404 });
     }
@@ -110,14 +113,14 @@ export async function DELETE(request: Request) {
     if (target.email.toLowerCase() === auth.user?.email?.toLowerCase()) {
       return NextResponse.json({ error: 'You cannot delete your own account.' }, { status: 409 });
     }
-    if (target.role === 'lcvp' && countActiveLcvps(target.id) === 0) {
+    if (target.role === 'lcvp' && (await countActiveLcvps(target.id)) === 0) {
       return NextResponse.json(
         { error: 'At least one active LCVP account must remain.' },
         { status: 409 }
       );
     }
 
-    deleteAccount(id);
+    await deleteAccount(id);
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
     console.error('Account delete error:', err);
