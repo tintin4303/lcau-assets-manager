@@ -14,7 +14,7 @@ const DEFAULT_DATA: RBACData = {
   assignments: {
     Stationary: {
       category: 'Stationary',
-      holderName: 'Tim (Master Tin)',
+      holderName: 'Tin',
       holderEmail: 'nyunttin@aiesec.net',
       storageLocation: 'Student Lounge Locker 4A',
       lastUpdated: new Date().toISOString(),
@@ -28,7 +28,7 @@ const DEFAULT_DATA: RBACData = {
     },
     General: {
       category: 'General',
-      holderName: 'Tim (Master Tin)',
+      holderName: 'Tin',
       holderEmail: 'nyunttin@aiesec.net',
       storageLocation: 'Student Lounge Locker 4A',
       lastUpdated: new Date().toISOString(),
@@ -38,7 +38,7 @@ const DEFAULT_DATA: RBACData = {
     {
       id: 'acc-1',
       email: 'nyunttin@aiesec.net',
-      name: 'Tim (Master Tin)',
+      name: 'Tin',
       role: 'holder',
       assignedCategory: 'Stationary & General',
       createdAt: '2026-09-01T00:00:00Z',
@@ -137,10 +137,11 @@ export function createOrUpdateAccount(account: Partial<AccountRecord> & { email:
       id: `acc-${Date.now()}`,
       email: account.email.toLowerCase(),
       name: account.name || account.email.split('@')[0],
+      ...(account.password ? { password: account.password } : {}),
       role: account.role || 'holder',
       assignedCategory: account.assignedCategory || '',
       createdAt: new Date().toISOString(),
-      status: account.status || 'invited',
+      status: account.status || 'active',
     };
     data.accounts.push(newAccount);
     writeData(data);

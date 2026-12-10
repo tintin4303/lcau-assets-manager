@@ -2,7 +2,7 @@
   "assignments": {
     "Stationary": {
       "category": "Stationary",
-      "holderName": "Tim (Master Tin)",
+      "holderName": "Tin",
       "holderEmail": "nyunttin@aiesec.net",
       "storageLocation": "Student Lounge Locker 4A",
       "lastUpdated": "2026-11-17T16:15:44.854Z"
@@ -16,7 +16,7 @@
     },
     "General": {
       "category": "General",
-      "holderName": "Tim (Master Tin)",
+      "holderName": "Tin",
       "holderEmail": "nyunttin@aiesec.net",
       "storageLocation": "Student Lounge Locker 4A",
       "lastUpdated": "2026-11-17T16:15:44.854Z"
@@ -26,7 +26,7 @@
     {
       "id": "acc-1",
       "email": "nyunttin@aiesec.net",
-      "name": "Tim (Master Tin)",
+      "name": "Tin",
       "password": "$2b$10$oZocw9VntmIDzstx2xTYUOw2G9fXjH6oWVUnsTzGqh1Vu2BVXtcGy",
       "role": "holder",
       "assignedCategory": "Stationary",
