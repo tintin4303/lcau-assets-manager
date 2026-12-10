@@ -1,19 +1,42 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-sans: var(--font-lato), "Lato", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --color-aiesec-blue: #037EF3;
+  --color-aiesec-blue-hover: #0266C5;
+  --color-aiesec-teal: #0CB9C1;
+  --color-aiesec-green: #00C16E;
+  --color-aiesec-coral: #F85A40;
+  --color-aiesec-yellow: #FFC845;
+  --color-aiesec-purple: #7552CC;
+  --color-aiesec-ink: #1E252B;
+  --color-aiesec-neutral: #52565E;
+  --color-aiesec-surface: #F5F6F8;
+}
+
 @layer base {
   :root {
-    --primary: #037ef3;
-    --primary-hover: #0263c2;
-    --primary-light: #ebf5ff;
-    --navy: #0b2545;
-    --text-main: #1e293b;
-    --text-muted: #64748b;
-    --border: #e2e8f0;
+    --primary: #037EF3;
+    --primary-hover: #0266C5;
+    --primary-light: #EBF5FF;
+    --navy: #0B2545;
+    --aiesec-green: #00C16E;
+    --aiesec-coral: #F85A40;
+    --aiesec-yellow: #FFC845;
+    --aiesec-teal: #0CB9C1;
+    --text-main: #1E252B;
+    --text-muted: #52565E;
+    --border: #E2E8F0;
   }
 
   body {
-    background-color: #f8fafc;
+    background-color: #F5F6F8;
     color: var(--text-main);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-family: var(--font-lato), "Lato", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+
+  :focus-visible {
+    outline: 2px solid #037EF3;
+    outline-offset: 2px;
   }
 }

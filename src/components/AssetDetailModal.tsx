@@ -5,27 +5,23 @@ import {
   X,
   ExternalLink,
   User,
-  Package,
-  Layers,
   Edit2,
   Trash2,
-  CheckCircle2,
-  Clock,
   Maximize2,
   Plus,
-  Check,
   Minus,
   ShoppingBag,
+  Pencil,
 } from 'lucide-react';
 import { Asset } from '@/types/asset';
 import { getThumbnailUrl, getDriveViewUrl } from '@/lib/image-utils';
+import { parseReqBy } from '@/lib/requester-utils';
 
 interface AssetDetailModalProps {
   asset: Asset | null;
   isOpen: boolean;
   onClose: () => void;
   isAdmin: boolean;
-  onRequestClick: (asset: Asset) => void;
   onEditClick: (asset: Asset) => void;
   onDeleteClick: (asset: Asset) => void;
   onStatusToggle: (asset: Asset) => void;
@@ -35,6 +31,7 @@ interface AssetDetailModalProps {
   isInCart?: boolean;
   cartQty?: number;
   onOpenCart?: () => void;
+  onManagePendingRequest?: (reqBy: string) => void;
   isTogglingStatus: boolean;
   onImageClick?: (rawImage: string) => void;
 }
@@ -44,7 +41,6 @@ export default function AssetDetailModal({
   isOpen,
   onClose,
   isAdmin,
-  onRequestClick,
   onEditClick,
   onDeleteClick,
   onStatusToggle,
@@ -54,10 +50,20 @@ export default function AssetDetailModal({
   isInCart = false,
   cartQty = 0,
   onOpenCart,
+  onManagePendingRequest,
   isTogglingStatus,
   onImageClick,
 }: AssetDetailModalProps) {
   const [imageError, setImageError] = useState(false);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen || !asset) return null;
 
@@ -116,17 +122,17 @@ export default function AssetDetailModal({
             {isOut ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 shrink-0 self-start">
                 <span className="w-2 h-2 rounded-full bg-rose-500" />
-                OUT (Checked out)
+                OUT
               </span>
             ) : isPending ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-600 shrink-0 self-start">
                 <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                REQUESTED (Pending Handover)
+                Pending
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 shrink-0 self-start">
                 <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                IN (Available)
+                IN
               </span>
             )}
           </div>
@@ -161,7 +167,7 @@ export default function AssetDetailModal({
                   <span className="w-12 h-12 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-400 font-bold text-lg mb-1 shadow-2xs">
                     {asset.name.charAt(0).toUpperCase()}
                   </span>
-                  <span className="text-xs text-slate-400 font-medium">No photo available</span>
+                  <span className="text-xs text-slate-400 font-medium">No photo</span>
                 </div>
               )}
 
@@ -180,12 +186,8 @@ export default function AssetDetailModal({
 
             {/* Inventory Metrics */}
             <div className="space-y-3">
-              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-2.5">
-                <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                  Inventory Quantities
-                </p>
-
-                <div className="grid grid-cols-3 gap-2 text-center pt-1">
+              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+                <div className="grid grid-cols-3 gap-2 text-center">
                   <div className="p-2 rounded-lg bg-white border border-slate-200/60 shadow-2xs">
                     <p className="text-[10px] text-slate-500 font-medium">Total</p>
                     <p className="text-xs sm:text-sm font-bold text-slate-900 mt-0.5 break-words">
@@ -213,42 +215,49 @@ export default function AssetDetailModal({
               </div>
 
               {/* Requester Information Card */}
-              {asset.reqBy || isOut ? (
-                <div
-                  className={`border rounded-xl p-3.5 ${
-                    isPending
-                      ? 'bg-amber-50/80 border-amber-200'
-                      : 'bg-blue-50/60 border-blue-100'
-                  }`}
-                >
+              {(asset.reqBy || isOut) && (() => {
+                const parsed = parseReqBy(asset.reqBy);
+                return (
                   <div
-                    className={`flex items-center gap-1.5 text-xs font-semibold mb-1 ${
-                      isPending ? 'text-amber-800' : 'text-[#037ef3]'
+                    className={`border rounded-xl p-3.5 ${
+                      isPending
+                        ? 'bg-amber-50/80 border-amber-200'
+                        : 'bg-blue-50/60 border-blue-100'
                     }`}
                   >
-                    <User className="w-3.5 h-3.5" />
-                    <span>{isPending ? 'Requested By (Pending Handover)' : 'Checked Out By'}</span>
+                    <div
+                      className={`flex items-center gap-1.5 text-xs font-semibold mb-1 ${
+                        isPending ? 'text-amber-800' : 'text-[#037ef3]'
+                      }`}
+                    >
+                      <User className="w-3.5 h-3.5" />
+                      <span>{isPending ? 'Pending Request' : 'Checked Out By'}</span>
+                    </div>
+                    {parsed.requester ? (
+                      <div className="space-y-0.5">
+                        <p className="text-sm font-bold text-slate-900 break-words">
+                          {parsed.requester}
+                          {parsed.func ? (
+                            <span className="text-xs font-semibold text-slate-500"> · {parsed.func}</span>
+                          ) : null}
+                        </p>
+                        {parsed.eventName && (
+                          <p className="text-xs font-semibold text-slate-700">
+                            Event: {parsed.eventName}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-sm font-bold text-slate-400 italic">Direct checkout</p>
+                    )}
+                    {asset.reqQty > 0 && (
+                      <p className="text-xs text-slate-500 mt-1">
+                        Qty: <span className="font-semibold text-slate-800">{asset.reqQty} {asset.unit}</span>
+                      </p>
+                    )}
                   </div>
-                  <p className="text-sm font-bold text-slate-900 break-words">
-                    {asset.reqBy || <span className="text-slate-400 font-normal italic">No name recorded</span>}
-                  </p>
-                  {asset.reqQty > 0 && (
-                    <p className="text-xs text-slate-500 mt-1">
-                      Quantity requested: <span className="font-semibold text-slate-800">{asset.reqQty} {asset.unit}</span>
-                    </p>
-                  )}
-                  {isPending && isAdmin && (
-                    <p className="text-[11px] text-amber-700 mt-2 font-medium bg-amber-100/60 p-1.5 rounded-lg border border-amber-200/60">
-                      Member has requested this item. Click &quot;Hand Over&quot; below once you physically hand over the assets.
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <div className="bg-emerald-50/50 border border-emerald-100 rounded-xl p-3 flex items-center gap-2 text-xs text-emerald-800">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Item is in stock and available for checkout.</span>
-                </div>
-              )}
+                );
+              })()}
 
               {/* View in Drive Link */}
               {viewUrl && (
@@ -259,7 +268,7 @@ export default function AssetDetailModal({
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#037ef3] hover:underline pt-1"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>View full resolution on Google Drive</span>
+                  <span>Open in Drive</span>
                 </a>
               )}
             </div>
@@ -284,12 +293,12 @@ export default function AssetDetailModal({
                 }`}
               >
                 {isTogglingStatus
-                  ? 'Updating...'
+                  ? '...'
                   : isOut
-                  ? 'Mark as Returned (IN)'
+                  ? 'Check In'
                   : isPending
-                  ? 'Hand Over (Mark OUT)'
-                  : 'Mark as OUT'}
+                  ? 'Hand Over'
+                  : 'Mark Out'}
               </button>
 
               {/* Edit */}
@@ -375,16 +384,23 @@ export default function AssetDetailModal({
                 </button>
               )}
             </div>
+          ) : isPending && onManagePendingRequest ? (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onManagePendingRequest(asset.reqBy);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg bg-[#037EF3] text-white hover:bg-[#0263c2] transition shadow-2xs"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Edit Request</span>
+            </button>
           ) : (
             <button
               type="button"
               onClick={() => {
-                if (onAddToCart) {
-                  onAddToCart(asset);
-                } else {
-                  onClose();
-                  onRequestClick(asset);
-                }
+                onAddToCart?.(asset);
               }}
               disabled={isOut || isPending || !hasRemaining}
               className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg transition ${
@@ -396,10 +412,10 @@ export default function AssetDetailModal({
               <Plus className="w-3.5 h-3.5" />
               <span>
                 {isOut
-                  ? 'Unavailable (Checked Out)'
+                  ? 'Unavailable'
                   : isPending
-                  ? 'Requested (Pending Handover)'
-                  : 'Add to Request Basket'}
+                  ? 'Requested'
+                  : 'Add to Basket'}
               </span>
             </button>
           )}

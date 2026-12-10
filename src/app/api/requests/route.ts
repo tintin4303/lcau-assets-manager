@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { verifyRole } from '@/lib/server-auth';
-import { fetchAllAssets, updateAsset } from '@/lib/google-sheets';
-import { updateHistoryStatus } from '@/lib/event-history-storage';
+import { fetchAllAssets, transitionAssets, describeSkipped } from '@/lib/google-sheets';
+import { batchUpdateHistoryStatus } from '@/lib/event-history-storage';
 import { AssetCategory } from '@/types/asset';
 
 export const dynamic = 'force-dynamic';
@@ -28,7 +28,7 @@ export async function GET(request: Request) {
         let requestStatus: 'pending_handover' | 'checked_out' | 'unknown' = 'unknown';
         if (a.status === 'OUT') {
           requestStatus = 'checked_out';
-        } else if (a.reqQty && a.reqQty > 0) {
+        } else if ((a.reqQty && a.reqQty > 0) || (a.reqBy && a.reqBy.trim().length > 0)) {
           requestStatus = 'pending_handover';
         }
 
@@ -52,64 +52,79 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  // STRICT RBAC RULE: Physical handover/return MUST be executed by Asset Holders only!
-  const auth = await verifyRole(request, ['holder']);
+  // Allow authorized admins (both Asset Holders and LCVP) to process handovers & returns
+  const auth = await verifyRole(request, ['holder', 'lcvp']);
   if (!auth.authorized) {
-    if (auth.status === 403 && auth.role === 'lcvp') {
-      return NextResponse.json(
-        {
-          error:
-            'LCVP Audit Restriction: Physical handovers and returns must be executed by Asset Holders who physically hold the items.',
-        },
-        { status: 403 }
-      );
-    }
-    return NextResponse.json({ error: auth.error }, { status: auth.status });
+    return NextResponse.json({ error: auth.error || 'Unauthorized' }, { status: auth.status });
   }
 
   try {
-    const body = await request.json();
-    const { category, rowIndex, action } = body as {
-      category: AssetCategory;
-      rowIndex: number;
-      action: 'handover' | 'return';
-    };
+    const body = await request.json().catch(() => null);
+    const action = body?.action as 'handover' | 'return' | undefined;
 
-    if (!category || !rowIndex || !action) {
+    if (action !== 'handover' && action !== 'return') {
+      return NextResponse.json({ error: 'Choose handover or return.' }, { status: 400 });
+    }
+
+    // Support both batch items array and single item
+    const rawItems: Array<{ category: AssetCategory; rowIndex: number; assetId?: string }> =
+      Array.isArray(body.items) && body.items.length > 0
+        ? body.items
+        : body.category && body.rowIndex
+        ? [{ category: body.category, rowIndex: body.rowIndex, assetId: body.assetId }]
+        : [];
+
+    if (rawItems.length === 0) {
+      return NextResponse.json({ error: 'Select at least one item.' }, { status: 400 });
+    }
+    if (rawItems.length > 200) {
+      return NextResponse.json({ error: 'Too many items in one action.' }, { status: 400 });
+    }
+
+    const targetItems = [];
+    for (const item of rawItems) {
+      const rowIndex = Number(item.rowIndex);
+      if (!['Stationary', 'Decoration', 'General'].includes(item.category) || !Number.isInteger(rowIndex) || rowIndex < 5) {
+        return NextResponse.json({ error: 'One of the selected items is invalid.' }, { status: 400 });
+      }
+      targetItems.push({
+        category: item.category,
+        rowIndex,
+        assetId: typeof item.assetId === 'string' ? item.assetId : undefined,
+      });
+    }
+
+    const { applied, skipped } = await transitionAssets(
+      targetItems,
+      action === 'handover' ? 'OUT' : 'IN',
+      'handover'
+    );
+
+    if (applied.length === 0) {
       return NextResponse.json(
-        { error: 'Category, rowIndex, and action (handover | return) are required' },
-        { status: 400 }
+        { error: `Nothing was updated: ${describeSkipped(skipped)}.`, skipped },
+        { status: 409 }
       );
     }
 
-    if (action === 'handover') {
-      // Mark OUT: Physical item given to requester
-      await updateAsset(category, rowIndex, {
-        status: 'OUT',
-      });
-      updateHistoryStatus(category, rowIndex, 'loaned');
-      return NextResponse.json({
-        success: true,
-        message: 'Item handed over and marked as OUT.',
-      });
-    } else if (action === 'return') {
-      // Mark IN: Physical item received back into storage, clear requester fields
-      await updateAsset(category, rowIndex, {
-        status: 'IN',
-        reqBy: '',
-        reqQty: 0,
-      });
-      updateHistoryStatus(category, rowIndex, 'returned');
-      return NextResponse.json({
-        success: true,
-        message: 'Item marked as returned (IN).',
-      });
-    } else {
-      return NextResponse.json({ error: `Invalid action: ${action}` }, { status: 400 });
-    }
+    batchUpdateHistoryStatus(applied, action === 'handover' ? 'loaned' : 'returned');
+
+    const verb = action === 'handover' ? 'Handed over' : 'Checked in';
+    const noun = applied.length === 1 ? 'item' : 'items';
+    return NextResponse.json({
+      success: true,
+      message:
+        skipped.length > 0
+          ? `${verb} ${applied.length} ${noun}. Skipped ${skipped.length}: ${describeSkipped(skipped)}.`
+          : `${verb} ${applied.length} ${noun}.`,
+      count: applied.length,
+      skipped,
+      action,
+    });
   } catch (err: unknown) {
+    console.error('Error processing request action:', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to process request action' },
+      { error: 'Could not update the items. Please try again.' },
       { status: 500 }
     );
   }

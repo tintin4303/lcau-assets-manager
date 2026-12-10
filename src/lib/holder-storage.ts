@@ -121,9 +121,13 @@ export function createOrUpdateAccount(account: Partial<AccountRecord> & { email:
   const existingIndex = data.accounts.findIndex((a) => a.email.toLowerCase() === account.email.toLowerCase());
 
   if (existingIndex >= 0) {
+    // Ignore undefined fields so partial updates never wipe stored values
+    const patch = Object.fromEntries(
+      Object.entries(account).filter(([, v]) => v !== undefined)
+    ) as Partial<AccountRecord>;
     const updated = {
       ...data.accounts[existingIndex],
-      ...account,
+      ...patch,
     };
     data.accounts[existingIndex] = updated;
     writeData(data);
@@ -155,19 +159,44 @@ export function deleteAccount(id: string): boolean {
   return false;
 }
 
-export function resolveUserRole(email: string, userMetadataRole?: string): UserRole {
-  if (userMetadataRole === 'lcvp') return 'lcvp';
-  if (userMetadataRole === 'holder') return 'holder';
+/**
+ * Resolve the effective role for an authenticated identity.
+ *
+ * Only server-controlled sources are trusted:
+ *  1. The account directory (disabled accounts get no privileges)
+ *  2. LCVP_EMAILS environment allow-list
+ *  3. Supabase `app_metadata.role` (only writable with the service key —
+ *     never `user_metadata`, which users can edit themselves)
+ * Everyone else is a plain requester.
+ */
+export function resolveUserRole(email: string, trustedRole?: string): UserRole {
+  const normalized = email.toLowerCase();
 
-  // Check stored accounts
-  const data = readData();
-  const match = data.accounts.find((a) => a.email.toLowerCase() === email.toLowerCase());
-  if (match) return match.role;
+  const match = readData().accounts.find((a) => a.email.toLowerCase() === normalized);
+  if (match) {
+    return match.status === 'disabled' ? 'requester' : match.role;
+  }
 
-  // Check LCVP configuration environment
-  const lcvpEmails = (process.env.LCVP_EMAILS || 'alyssa.intawong@aiesec.net,lcvp.finance@aiesec.net').toLowerCase().split(',');
-  if (lcvpEmails.includes(email.toLowerCase())) return 'lcvp';
+  const lcvpEmails = (process.env.LCVP_EMAILS || 'alyssa.intawong@aiesec.net')
+    .toLowerCase()
+    .split(',')
+    .map((e) => e.trim());
+  if (lcvpEmails.includes(normalized)) return 'lcvp';
 
-  // Default authenticated role is holder
-  return 'holder';
+  if (trustedRole === 'lcvp' || trustedRole === 'holder') return trustedRole;
+
+  return 'requester';
+}
+
+/** Account records safe to send to a browser (no password hashes). */
+export function toPublicAccount(account: AccountRecord): Omit<AccountRecord, 'password'> {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { password, ...safe } = account;
+  return safe;
+}
+
+export function countActiveLcvps(excludingId?: string): number {
+  return readData().accounts.filter(
+    (a) => a.role === 'lcvp' && a.status !== 'disabled' && a.id !== excludingId
+  ).length;
 }

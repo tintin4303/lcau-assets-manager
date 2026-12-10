@@ -22,6 +22,15 @@ export default function DeleteModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !loading) onClose();
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [isOpen, loading, onClose]);
+
   if (!isOpen || !asset) return null;
 
   const handleDelete = async () => {
@@ -29,12 +38,15 @@ export default function DeleteModal({
     setError(null);
 
     try {
-      const res = await fetch(`/api/assets/${asset.category}/${asset.rowIndex}`, {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
+      const res = await fetch(
+        `/api/assets/${asset.category}/${asset.rowIndex}?expectedId=${encodeURIComponent(asset.id)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        }
+      );
 
       const data = await res.json();
       if (!res.ok) {
@@ -60,7 +72,6 @@ export default function DeleteModal({
           </div>
           <div>
             <h3 className="text-base font-bold text-slate-900">Delete Asset</h3>
-            <p className="text-xs text-slate-500">This action will remove the row from Google Sheets.</p>
           </div>
         </div>
 
@@ -71,15 +82,11 @@ export default function DeleteModal({
         )}
 
         <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs space-y-1">
+          <p><span className="font-semibold text-slate-700">ID:</span> {asset.id}</p>
+          <p><span className="font-semibold text-slate-700">Name:</span> {asset.name}</p>
           <p><span className="font-semibold text-slate-700">Category:</span> {asset.category}</p>
-          <p><span className="font-semibold text-slate-700">Asset ID:</span> {asset.id}</p>
-          <p><span className="font-semibold text-slate-700">Asset Name:</span> {asset.name}</p>
-          <p><span className="font-semibold text-slate-700">Total Quantity:</span> {asset.totalQty}</p>
+          <p><span className="font-semibold text-slate-700">Qty:</span> {asset.totalQty}</p>
         </div>
-
-        <p className="text-xs text-slate-600">
-          Are you sure you want to permanently delete this asset record?
-        </p>
 
         <div className="flex items-center justify-end space-x-3 pt-2">
           <button
@@ -97,7 +104,7 @@ export default function DeleteModal({
             className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-md transition shadow-xs disabled:opacity-50"
           >
             {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            <span>Confirm Delete</span>
+            <span>Delete</span>
           </button>
         </div>
       </div>

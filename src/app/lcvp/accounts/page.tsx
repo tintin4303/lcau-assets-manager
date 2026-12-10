@@ -5,9 +5,8 @@ import Link from 'next/link';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import { useRBAC } from '@/hooks/useRBAC';
-import { AccountRecord, UserRole } from '@/types/rbac';
+import { AccountRecord, CategoryHolderAssignment, UserRole } from '@/types/rbac';
 import {
-  ShieldAlert,
   UserPlus,
   Trash2,
   Edit2,
@@ -19,43 +18,63 @@ import {
   X,
   Save,
   Lock,
+  MapPin,
+  Users,
+  FolderOpen,
 } from 'lucide-react';
 
-export default function LCVPAccountsPage() {
+export default function LCVPTeamPage() {
   const { user, role, isLCVP, session, logout, loading: authLoading } = useRBAC();
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
+  const [assignments, setAssignments] = useState<CategoryHolderAssignment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  // Add / Edit Modal State
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  // Account Add / Edit Modal
+  const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<AccountRecord | null>(null);
   const [formName, setFormName] = useState('');
   const [formEmail, setFormEmail] = useState('');
   const [formPassword, setFormPassword] = useState('');
   const [formRole, setFormRole] = useState<UserRole>('holder');
   const [formCategory, setFormCategory] = useState('');
+  const [formStatus, setFormStatus] = useState<'active' | 'disabled'>('active');
   const [saving, setSaving] = useState(false);
-
-  // Delete State
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  const fetchAccounts = useCallback(async () => {
+  // Category Custody Edit Modal
+  const [editingHolder, setEditingHolder] = useState<CategoryHolderAssignment | null>(null);
+  const [holderName, setHolderName] = useState('');
+  const [holderEmail, setHolderEmail] = useState('');
+  const [storageLocation, setStorageLocation] = useState('');
+  const [savingHolder, setSavingHolder] = useState(false);
+
+  const showToast = useCallback((msg: string) => {
+    setSuccessMessage(msg);
+    setTimeout(() => {
+      setSuccessMessage((curr) => (curr === msg ? null : curr));
+    }, 3500);
+  }, []);
+
+  const fetchAll = useCallback(async () => {
     if (!session?.access_token || !isLCVP) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/lcvp/accounts', {
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-        },
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to load accounts');
-      setAccounts(data.accounts || []);
+      const headers = { Authorization: `Bearer ${session.access_token}` };
+      const [accRes, holdRes] = await Promise.all([
+        fetch('/api/lcvp/accounts', { headers }),
+        fetch('/api/lcvp/holders', { headers }),
+      ]);
+      const accData = await accRes.json();
+      const holdData = await holdRes.json();
+      if (!accRes.ok) throw new Error(accData.error || 'Failed to load accounts');
+      if (!holdRes.ok) throw new Error(holdData.error || 'Failed to load custody assignments');
+      setAccounts(accData.accounts || []);
+      setAssignments(holdData.assignments || []);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Error fetching accounts');
+      setError(err instanceof Error ? err.message : 'Error loading team directory');
     } finally {
       setLoading(false);
     }
@@ -63,28 +82,42 @@ export default function LCVPAccountsPage() {
 
   useEffect(() => {
     if (session?.access_token && isLCVP) {
-      fetchAccounts();
+      fetchAll();
     }
-  }, [session, isLCVP, fetchAccounts]);
+  }, [session, isLCVP, fetchAll]);
 
-  const handleOpenCreate = () => {
+  useEffect(() => {
+    if (!isAccountModalOpen && !editingHolder) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isAccountModalOpen && !saving) setIsAccountModalOpen(false);
+        if (editingHolder && !savingHolder) setEditingHolder(null);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isAccountModalOpen, editingHolder, saving, savingHolder]);
+
+  const handleOpenCreateAccount = () => {
     setEditingAccount(null);
     setFormName('');
     setFormEmail('');
     setFormPassword('');
     setFormRole('holder');
     setFormCategory('');
-    setIsModalOpen(true);
+    setFormStatus('active');
+    setIsAccountModalOpen(true);
   };
 
-  const handleOpenEdit = (acc: AccountRecord) => {
+  const handleOpenEditAccount = (acc: AccountRecord) => {
     setEditingAccount(acc);
     setFormName(acc.name);
     setFormEmail(acc.email);
     setFormPassword('');
     setFormRole(acc.role);
     setFormCategory(acc.assignedCategory || '');
-    setIsModalOpen(true);
+    setFormStatus(acc.status === 'disabled' ? 'disabled' : 'active');
+    setIsAccountModalOpen(true);
   };
 
   const handleSaveAccount = async (e: React.FormEvent) => {
@@ -107,20 +140,16 @@ export default function LCVPAccountsPage() {
           password: formPassword.trim() || undefined,
           role: formRole,
           assignedCategory: formCategory.trim(),
+          status: formStatus,
         }),
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to save account');
 
-      setSuccessMessage(
-        editingAccount
-          ? `Updated account permissions for ${formEmail}`
-          : `Provisioned account for ${formEmail}`
-      );
-      setTimeout(() => setSuccessMessage(null), 4000);
-      setIsModalOpen(false);
-      await fetchAccounts();
+      showToast(editingAccount ? `Updated ${formEmail}` : `Added ${formEmail}`);
+      setIsAccountModalOpen(false);
+      await fetchAll();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Save failed');
     } finally {
@@ -128,9 +157,9 @@ export default function LCVPAccountsPage() {
     }
   };
 
-  const handleDelete = async (id: string, email: string) => {
+  const handleDeleteAccount = async (id: string, email: string) => {
     if (!isLCVP) return;
-    if (!confirm(`Are you sure you want to remove account ${email}?`)) return;
+    if (!confirm(`Remove account ${email}?`)) return;
 
     setDeletingId(id);
     setError(null);
@@ -138,17 +167,14 @@ export default function LCVPAccountsPage() {
     try {
       const res = await fetch(`/api/lcvp/accounts?id=${encodeURIComponent(id)}`, {
         method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${session?.access_token}`,
-        },
+        headers: { Authorization: `Bearer ${session?.access_token}` },
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to delete account');
 
-      setSuccessMessage(`Account ${email} removed.`);
-      setTimeout(() => setSuccessMessage(null), 4000);
-      await fetchAccounts();
+      showToast(`Removed ${email}`);
+      await fetchAll();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to delete account');
     } finally {
@@ -156,221 +182,332 @@ export default function LCVPAccountsPage() {
     }
   };
 
-  // STRICT RBAC CHECK: If not LCVP, render 403 Forbidden screen
+  const handleOpenEditHolder = (item: CategoryHolderAssignment) => {
+    setEditingHolder(item);
+    setHolderName(item.holderName);
+    setHolderEmail(item.holderEmail);
+    setStorageLocation(item.storageLocation);
+  };
+
+  const handleSaveHolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingHolder || !isLCVP) return;
+
+    setSavingHolder(true);
+    setError(null);
+
+    try {
+      const res = await fetch('/api/lcvp/holders', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session?.access_token}`,
+        },
+        body: JSON.stringify({
+          category: editingHolder.category,
+          holderName: holderName.trim(),
+          holderEmail: holderEmail.trim(),
+          storageLocation: storageLocation.trim(),
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update assignment');
+
+      showToast(`Updated ${editingHolder.category} holder`);
+      setEditingHolder(null);
+      await fetchAll();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Update failed');
+    } finally {
+      setSavingHolder(false);
+    }
+  };
+
   if (!authLoading && !isLCVP) {
     return (
-      <div className="min-h-screen flex flex-col bg-slate-50 select-none">
+      <div className="min-h-screen flex flex-col bg-[#F5F6F8] select-none">
         <Navbar user={user} role={role} onLogout={logout} />
-
         <main className="flex-1 max-w-lg w-full mx-auto px-4 py-16 flex items-center justify-center">
-          <div className="w-full bg-white p-8 rounded-2xl border border-slate-200 shadow-xs text-center space-y-4">
-            <div className="w-14 h-14 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
-              <Lock className="w-7 h-7" />
+          <div className="w-full bg-white p-8 rounded-xl border border-slate-200 shadow-2xs text-center space-y-4">
+            <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+              <Lock className="w-6 h-6" />
             </div>
-
             <div>
-              <span className="inline-block px-2.5 py-1 rounded-md text-xs font-bold uppercase bg-rose-50 text-rose-700 border border-rose-200 mb-2">
-                403 Forbidden · Role Restricted
-              </span>
-              <h2 className="text-xl font-extrabold text-slate-900">
-                LCVP Role Required
-              </h2>
-              <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                The <code>/lcvp/accounts</code> route is restricted exclusively to{' '}
-                <strong>LCVP (Finance & Legality)</strong>.
-                {role === 'holder'
-                  ? ' You are currently signed in as an Asset Holder.'
-                  : ' You do not possess LCVP clearance.'}
+              <h2 className="text-base font-extrabold text-[#1E252B]">LCVP Only</h2>
+              <p className="text-xs text-[#52565E] mt-1">
+                Sign in with an LCVP account to manage team roles and custody.
               </p>
             </div>
-
-            <div className="pt-2">
+            <div className="pt-1">
               <Link
                 href="/"
-                className="inline-block px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition"
+                className="inline-block px-4 py-2 rounded-lg bg-[#1E252B] text-white text-xs font-bold hover:bg-slate-800 transition"
               >
-                Return to Assets
+                Back to Assets
               </Link>
             </div>
           </div>
         </main>
-
         <Footer />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 select-none">
+    <div className="min-h-screen flex flex-col bg-[#F5F6F8] select-none">
       <Navbar user={user} role={role} onLogout={logout} />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
         {/* Header */}
-        <div className="border-b border-slate-200 pb-5">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold text-[#037ef3] uppercase tracking-widest mb-1">
-                LCVP Portal · User Directory
-              </p>
-              <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
-                User Accounts & Roles
-              </h1>
-              <p className="mt-1 text-sm text-slate-500">
-                Provision new accounts, assign Asset Holder vs LCVP roles, and configure category scopes.
-              </p>
-            </div>
+        <div className="border-b border-slate-200 pb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <h1 className="text-2xl font-extrabold text-[#1E252B] tracking-tight">
+            Team &amp; Custody
+          </h1>
 
-            <div className="flex items-center gap-2 self-start sm:self-auto">
-              <button
-                type="button"
-                onClick={fetchAccounts}
-                disabled={loading}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 active:scale-95 transition shadow-2xs"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#037ef3]' : ''}`} />
-                Refresh
-              </button>
-              <button
-                type="button"
-                onClick={handleOpenCreate}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#037ef3] hover:bg-[#0263c2] text-white text-xs font-bold shadow-xs transition active:scale-95"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                Provision Account
-              </button>
-            </div>
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={fetchAll}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs font-bold text-[#1E252B] hover:bg-slate-50 active:scale-95 transition shadow-2xs"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#037EF3]' : ''}`} />
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenCreateAccount}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#037EF3] hover:bg-[#0266C5] text-white text-xs font-bold shadow-2xs transition active:scale-95"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Add Account</span>
+            </button>
           </div>
         </div>
 
-        {/* Success Banner */}
+        {/* Floating Toast */}
         {successMessage && (
-          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2.5 animate-in fade-in-0 duration-150">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{successMessage}</span>
+          <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 max-w-md w-11/12 animate-in fade-in-0 slide-in-from-top-4 duration-200">
+            <div className="p-3 rounded-xl bg-[#1E252B] text-white shadow-xl border border-slate-800 text-xs flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <CheckCircle2 className="w-4 h-4 text-[#00C16E] shrink-0" />
+                <span className="font-medium truncate">{successMessage}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSuccessMessage(null)}
+                className="text-slate-400 hover:text-white p-0.5 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
         {/* Error Banner */}
         {error && (
-          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2.5 animate-in fade-in-0 duration-150">
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-            <span>{error}</span>
+          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>{error}</span>
+            </div>
+            <button type="button" onClick={() => setError(null)} className="text-rose-500 hover:text-rose-700">
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
-        {/* Accounts Table */}
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-          {loading ? (
-            <div className="p-12 text-center">
-              <RefreshCw className="w-6 h-6 text-[#037ef3] animate-spin mx-auto mb-2" />
-              <p className="text-xs font-bold text-slate-600">Loading directory...</p>
-            </div>
-          ) : accounts.length === 0 ? (
-            <div className="p-12 text-center">
-              <p className="text-xs text-slate-400">No accounts provisioned yet.</p>
+        {/* Section 1: Category Custody Assignments */}
+        <section className="space-y-3">
+          <h2 className="text-sm font-extrabold text-[#1E252B] uppercase tracking-wider">
+            Category Custody
+          </h2>
+
+          {loading && assignments.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200 p-8 text-center">
+              <RefreshCw className="w-5 h-5 text-[#037EF3] animate-spin mx-auto" />
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
-                    <th className="py-3 px-4">User</th>
-                    <th className="py-3 px-4">Role</th>
-                    <th className="py-3 px-4">Assigned Category</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {accounts.map((acc) => {
-                    const isDeleting = deletingId === acc.id;
-                    const isLcvpRole = acc.role === 'lcvp';
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {assignments.map((item) => (
+                <div
+                  key={item.category}
+                  className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-extrabold text-[#1E252B]">
+                        {item.category}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditHolder(item)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 text-xs font-bold text-[#52565E] hover:text-[#037EF3] hover:border-[#037EF3]/40 transition"
+                      >
+                        <Edit2 className="w-3 h-3" />
+                        <span>Edit</span>
+                      </button>
+                    </div>
 
-                    return (
-                      <tr key={acc.id} className="hover:bg-slate-50/60 transition">
-                        <td className="py-3 px-4">
-                          <div>
-                            <p className="font-bold text-slate-900">{acc.name}</p>
-                            <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                    <div className="space-y-1.5 text-xs">
+                      <p className="font-bold text-[#1E252B] flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5 text-[#037EF3] shrink-0" />
+                        <span className="truncate">{item.holderName || 'Unassigned'}</span>
+                      </p>
+                      <p className="text-[#52565E] flex items-center gap-1.5">
+                        <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="truncate">{item.holderEmail || '—'}</span>
+                      </p>
+                      <p className="text-[#52565E] flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="truncate">{item.storageLocation || 'Unspecified'}</span>
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Section 2: Team Accounts Directory */}
+        <section className="space-y-3">
+          <h2 className="text-sm font-extrabold text-[#1E252B] uppercase tracking-wider">
+            Accounts ({accounts.length})
+          </h2>
+
+          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
+            {loading && accounts.length === 0 ? (
+              <div className="p-10 text-center">
+                <RefreshCw className="w-5 h-5 text-[#037EF3] animate-spin mx-auto" />
+              </div>
+            ) : accounts.length === 0 ? (
+              <div className="p-10 text-center text-xs text-slate-400">
+                No accounts yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[#52565E] font-bold uppercase tracking-wider text-[10px]">
+                      <th className="py-3 px-4">User</th>
+                      <th className="py-3 px-4">Role</th>
+                      <th className="py-3 px-4">Scope</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {accounts.map((acc) => {
+                      const isDeleting = deletingId === acc.id;
+                      const isLcvpRole = acc.role === 'lcvp';
+                      const isDisabled = acc.status === 'disabled';
+                      const isSelf = acc.email.toLowerCase() === user?.email?.toLowerCase();
+
+                      return (
+                        <tr key={acc.id} className="hover:bg-slate-50/70 transition">
+                          <td className="py-3 px-4">
+                            <p className="font-bold text-[#1E252B]">
+                              {acc.name}
+                              {isSelf && (
+                                <span className="ml-1.5 text-[10px] font-bold text-[#037EF3]">
+                                  (You)
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-[11px] text-[#52565E] flex items-center gap-1 mt-0.5">
                               <Mail className="w-3 h-3 text-slate-400" />
                               {acc.email}
                             </p>
-                          </div>
-                        </td>
+                          </td>
 
-                        <td className="py-3 px-4">
-                          <span
-                            className={`inline-flex items-center gap-1.5 font-bold text-xs ${
-                              isLcvpRole ? 'text-[#037ef3]' : 'text-slate-700'
-                            }`}
-                          >
-                            <Shield className="w-3.5 h-3.5" />
-                            {isLcvpRole ? 'LCVP' : 'Asset Holder'}
-                          </span>
-                        </td>
-
-                        <td className="py-3 px-4">
-                          <span className="text-slate-700 font-medium">
-                            {acc.assignedCategory || '—'}
-                          </span>
-                        </td>
-
-                        <td className="py-3 px-4">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 capitalize">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            {acc.status}
-                          </span>
-                        </td>
-
-                        <td className="py-3 px-4 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit(acc)}
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition"
-                              title="Edit account"
+                          <td className="py-3 px-4">
+                            <span
+                              className={`inline-flex items-center gap-1.5 font-bold text-xs ${
+                                isLcvpRole ? 'text-[#037EF3]' : 'text-[#1E252B]'
+                              }`}
                             >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(acc.id, acc.email)}
-                              disabled={isDeleting}
-                              className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition disabled:opacity-50"
-                              title="Remove account"
-                            >
-                              {isDeleting ? (
-                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Trash2 className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+                              <Shield className="w-3.5 h-3.5" />
+                              {isLcvpRole ? 'LCVP' : 'Asset Holder'}
+                            </span>
+                          </td>
 
-        {/* Add/Edit Modal */}
-        {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-xs animate-in fade-in-0 duration-150">
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4">
+                          <td className="py-3 px-4 text-[#52565E] font-medium">
+                            {acc.assignedCategory || (isLcvpRole ? 'All Categories' : '—')}
+                          </td>
+
+                          <td className="py-3 px-4">
+                            <span
+                              className={`inline-flex items-center gap-1.5 text-xs font-semibold capitalize ${
+                                isDisabled ? 'text-slate-400' : 'text-emerald-700'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  isDisabled ? 'bg-slate-300' : 'bg-[#00C16E]'
+                                }`}
+                              />
+                              {acc.status}
+                            </span>
+                          </td>
+
+                          <td className="py-3 px-4 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditAccount(acc)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-[#1E252B] hover:bg-slate-100 transition"
+                                title="Edit account"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteAccount(acc.id, acc.email)}
+                                disabled={isDeleting || isSelf}
+                                className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition disabled:opacity-30 disabled:cursor-not-allowed"
+                                title={isSelf ? 'Cannot delete your own account' : 'Remove account'}
+                              >
+                                {isDeleting ? (
+                                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Add / Edit Account Modal */}
+        {isAccountModalOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-xs"
+            onClick={() => !saving && setIsAccountModalOpen(false)}
+          >
+            <div
+              className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <div className="flex items-center gap-2">
-                  <UserPlus className="w-5 h-5 text-[#037ef3]" />
-                  <h3 className="font-extrabold text-base text-slate-900">
-                    {editingAccount ? 'Edit Account' : 'Provision New Account'}
+                  <UserPlus className="w-4 h-4 text-[#037EF3]" />
+                  <h3 className="font-extrabold text-base text-[#1E252B]">
+                    {editingAccount ? 'Edit Account' : 'Add Account'}
                   </h3>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="p-1 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+                  onClick={() => setIsAccountModalOpen(false)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -378,74 +515,89 @@ export default function LCVPAccountsPage() {
 
               <form onSubmit={handleSaveAccount} className="space-y-3.5">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Full Name <span className="text-rose-500">*</span>
+                  <label className="block text-xs font-bold text-[#1E252B] mb-1">
+                    Name <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
                     required
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
-                    placeholder="e.g. John Doe"
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#037ef3] focus:outline-hidden"
+                    placeholder="Full name"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#037EF3] focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    AIESEC Official Email <span className="text-rose-500">*</span>
+                  <label className="block text-xs font-bold text-[#1E252B] mb-1">
+                    Email <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="email"
                     required
+                    disabled={!!editingAccount}
                     value={formEmail}
                     onChange={(e) => setFormEmail(e.target.value)}
-                    placeholder="e.g. member@aiesec.net"
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#037ef3] focus:outline-hidden"
+                    placeholder="name@aiesec.net"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#037EF3] focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Initial Password {editingAccount ? '(leave blank to keep current)' : '(optional, defaults to LCAU2026!)'}
+                  <label className="block text-xs font-bold text-[#1E252B] mb-1">
+                    Password {editingAccount ? '(optional)' : ''}
                   </label>
                   <input
                     type="password"
+                    minLength={8}
                     value={formPassword}
                     onChange={(e) => setFormPassword(e.target.value)}
-                    placeholder={editingAccount ? '••••••••••••' : 'Defaults to LCAU2026!'}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#037ef3] focus:outline-hidden"
+                    placeholder={editingAccount ? 'Leave blank to keep' : 'Min 8 chars (default: LCAU2026!)'}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#037EF3] focus:outline-none"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">
-                    Secured and encrypted with bcrypt.
-                  </p>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Role <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={formRole}
-                    onChange={(e) => setFormRole(e.target.value as UserRole)}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#037ef3] focus:outline-hidden bg-white"
-                  >
-                    <option value="holder">Asset Holder (Manages inventory & handovers)</option>
-                    <option value="lcvp">LCVP (Superadmin & Read-Only Audit)</option>
-                  </select>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#1E252B] mb-1">
+                      Role
+                    </label>
+                    <select
+                      value={formRole}
+                      onChange={(e) => setFormRole(e.target.value as UserRole)}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#037EF3] focus:outline-none bg-white"
+                    >
+                      <option value="holder">Asset Holder</option>
+                      <option value="lcvp">LCVP</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#1E252B] mb-1">
+                      Status
+                    </label>
+                    <select
+                      value={formStatus}
+                      onChange={(e) => setFormStatus(e.target.value as 'active' | 'disabled')}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#037EF3] focus:outline-none bg-white"
+                    >
+                      <option value="active">Active</option>
+                      <option value="disabled">Disabled</option>
+                    </select>
+                  </div>
                 </div>
 
                 {formRole === 'holder' && (
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Assigned Category / Notes
+                    <label className="block text-xs font-bold text-[#1E252B] mb-1">
+                      Category Scope
                     </label>
                     <input
                       type="text"
                       value={formCategory}
                       onChange={(e) => setFormCategory(e.target.value)}
                       placeholder="e.g. Stationary & General"
-                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#037ef3] focus:outline-hidden"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#037EF3] focus:outline-none"
                     />
                   </div>
                 )}
@@ -453,23 +605,139 @@ export default function LCVPAccountsPage() {
                 <div className="pt-2 flex justify-end gap-2">
                   <button
                     type="button"
-                    onClick={() => setIsModalOpen(false)}
+                    onClick={() => setIsAccountModalOpen(false)}
                     disabled={saving}
-                    className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-100 transition"
+                    className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-bold text-[#52565E] hover:bg-slate-100 transition"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={saving}
-                    className="px-4 py-2 rounded-xl bg-[#037ef3] hover:bg-[#0263c2] text-white text-xs font-bold shadow-xs transition flex items-center gap-1.5 disabled:opacity-50"
+                    className="px-4 py-2 rounded-lg bg-[#037EF3] hover:bg-[#0266C5] text-white text-xs font-bold transition flex items-center gap-1.5 disabled:opacity-50"
                   >
-                    {saving ? (
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Save className="w-3.5 h-3.5" />
-                    )}
-                    <span>Save Account</span>
+                    {saving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                    <span>Save</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Edit Category Custody Modal */}
+        {editingHolder && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-xs"
+            onClick={() => !savingHolder && setEditingHolder(null)}
+          >
+            <div
+              className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <div className="flex items-center gap-2">
+                  <FolderOpen className="w-4 h-4 text-[#037EF3]" />
+                  <h3 className="font-extrabold text-base text-[#1E252B]">
+                    {editingHolder.category} Custody
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingHolder(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveHolder} className="space-y-3.5">
+                {accounts.length > 0 && (
+                  <div>
+                    <label className="block text-xs font-bold text-[#1E252B] mb-1">
+                      Quick Select from Team
+                    </label>
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        const match = accounts.find((a) => a.id === e.target.value);
+                        if (match) {
+                          setHolderName(match.name);
+                          setHolderEmail(match.email);
+                        }
+                      }}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#037EF3] focus:outline-none bg-white text-[#52565E]"
+                    >
+                      <option value="">Choose an existing account...</option>
+                      {accounts
+                        .filter((a) => a.status !== 'disabled')
+                        .map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name} ({a.email})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-bold text-[#1E252B] mb-1">
+                    Name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={holderName}
+                    onChange={(e) => setHolderName(e.target.value)}
+                    placeholder="Holder name"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#037EF3] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#1E252B] mb-1">
+                    Email <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={holderEmail}
+                    onChange={(e) => setHolderEmail(e.target.value)}
+                    placeholder="name@aiesec.net"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#037EF3] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#1E252B] mb-1">
+                    Location <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={storageLocation}
+                    onChange={(e) => setStorageLocation(e.target.value)}
+                    placeholder="e.g. Student Lounge Locker"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#037EF3] focus:outline-none"
+                  />
+                </div>
+
+                <div className="pt-2 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingHolder(null)}
+                    disabled={savingHolder}
+                    className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-bold text-[#52565E] hover:bg-slate-100 transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingHolder}
+                    className="px-4 py-2 rounded-lg bg-[#037EF3] hover:bg-[#0266C5] text-white text-xs font-bold transition flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {savingHolder ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                    <span>Save</span>
                   </button>
                 </div>
               </form>

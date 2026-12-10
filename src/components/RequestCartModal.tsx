@@ -9,7 +9,6 @@ import {
   ShoppingBag,
   Loader2,
   AlertCircle,
-  CheckCircle2,
   Calendar,
   Building,
   User,
@@ -25,7 +24,8 @@ interface RequestCartModalProps {
   onUpdateQty: (category: string, rowIndex: number, qty: number) => void;
   onRemoveItem: (category: string, rowIndex: number) => void;
   onClearCart: () => void;
-  onSuccess: (count: number) => void;
+  onSuccess: (count: number, canonicalReqBy: string) => void;
+  onConflictRefresh?: () => void;
 }
 
 const COMMON_FUNCTIONS = [
@@ -47,6 +47,7 @@ export default function RequestCartModal({
   onRemoveItem,
   onClearCart,
   onSuccess,
+  onConflictRefresh,
 }: RequestCartModalProps) {
   // Separated fields
   const [name, setName] = useState('');
@@ -61,27 +62,51 @@ export default function RequestCartModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Fetch upcoming events for dropdown
+  // Load saved requester profile + upcoming events when opened, plus Esc dismiss
   useEffect(() => {
-    if (isOpen) {
-      setLoadingEvents(true);
-      fetch('/api/events?filter=upcoming')
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.events && Array.isArray(data.events) && data.events.length > 0) {
-            setUpcomingEvents(data.events);
-            setSelectedEvent(data.events[0].name);
+    if (!isOpen) return;
+
+    try {
+      const saved = localStorage.getItem('lcau_requester_profile');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.name) setName((prev) => prev || parsed.name);
+        if (parsed.func) {
+          if (COMMON_FUNCTIONS.includes(parsed.func)) {
+            setFunc(parsed.func);
           } else {
-            setSelectedEvent('__custom__');
+            setFunc('Other');
+            setCustomFunc(parsed.func);
           }
-        })
-        .catch((err) => {
-          console.error('Failed to load upcoming events:', err);
-          setSelectedEvent('__custom__');
-        })
-        .finally(() => setLoadingEvents(false));
+        }
+      }
+    } catch {
+      // ignore
     }
-  }, [isOpen]);
+
+    setLoadingEvents(true);
+    fetch('/api/events?filter=upcoming')
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.events && Array.isArray(data.events) && data.events.length > 0) {
+          setUpcomingEvents(data.events);
+          setSelectedEvent((curr) => curr || data.events[0].name);
+        } else {
+          setSelectedEvent('__custom__');
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to load upcoming events:', err);
+        setSelectedEvent('__custom__');
+      })
+      .finally(() => setLoadingEvents(false));
+
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !loading) onClose();
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [isOpen, loading, onClose]);
 
   if (!isOpen) return null;
 
@@ -112,14 +137,26 @@ export default function RequestCartModal({
       return;
     }
 
-    // Combined into format for Google Sheets Column H (Req By)
-    const combinedReqBy = `${trimmedName} / ${finalFunc} / ${finalEvent}`;
+    const unavailable = items.filter((item) => {
+      const a = item.asset;
+      return (
+        a.status === 'OUT' ||
+        !!a.reqBy?.trim() ||
+        (typeof a.remainingQty === 'number' && (a.remainingQty as number) <= 0)
+      );
+    });
+    if (unavailable.length > 0) {
+      setError('Remove unavailable items from your basket before submitting.');
+      return;
+    }
 
     setLoading(true);
 
     try {
       const payload = {
-        reqBy: combinedReqBy,
+        name: trimmedName,
+        func: finalFunc,
+        event: finalEvent,
         items: items.map((item) => ({
           category: item.asset.category,
           rowIndex: item.asset.rowIndex,
@@ -137,16 +174,27 @@ export default function RequestCartModal({
 
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 409) {
+          onConflictRefresh?.();
+        }
         throw new Error(data.error || 'Failed to submit batch request');
       }
 
       const count = items.length;
+      const canonicalReqBy = `${trimmedName} / ${finalFunc} / ${finalEvent}`;
+      try {
+        localStorage.setItem(
+          'lcau_requester_profile',
+          JSON.stringify({ name: trimmedName, func: finalFunc })
+        );
+        localStorage.setItem('lcau_active_request', canonicalReqBy);
+      } catch {
+        // ignore
+      }
       onClearCart();
-      setName('');
-      setCustomFunc('');
       setCustomEvent('');
       onClose();
-      onSuccess(count);
+      onSuccess(count, canonicalReqBy);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'An error occurred during request submission.');
     } finally {
@@ -178,8 +226,8 @@ export default function RequestCartModal({
               <h2 className="text-sm font-bold text-slate-900">Request Basket</h2>
               <p className="text-[11px] text-slate-400">
                 {items.length === 0
-                  ? 'No items selected'
-                  : `${items.length} unique asset${items.length > 1 ? 's' : ''} (${totalUnits} total units)`}
+                  ? 'Empty'
+                  : `${items.length} ${items.length === 1 ? 'item' : 'items'} (${totalUnits} units)`}
               </p>
             </div>
           </div>
@@ -201,16 +249,52 @@ export default function RequestCartModal({
             </div>
           )}
 
+          {items.some(
+            (i) =>
+              i.asset.status === 'OUT' ||
+              !!i.asset.reqBy?.trim() ||
+              (typeof i.asset.remainingQty === 'number' && (i.asset.remainingQty as number) <= 0)
+          ) && (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs flex items-center justify-between gap-2">
+              <span>Some items in your basket are no longer available.</span>
+              <button
+                type="button"
+                onClick={() => {
+                  items.forEach((i) => {
+                    const unavail =
+                      i.asset.status === 'OUT' ||
+                      !!i.asset.reqBy?.trim() ||
+                      (typeof i.asset.remainingQty === 'number' && (i.asset.remainingQty as number) <= 0);
+                    if (unavail) onRemoveItem(i.asset.category, i.asset.rowIndex);
+                  });
+                  setError(null);
+                }}
+                className="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] shrink-0 transition"
+              >
+                Remove unavailable
+              </button>
+            </div>
+          )}
+
           {items.length === 0 ? (
-            <div className="py-12 text-center space-y-2">
-              <ShoppingBag className="w-10 h-10 text-slate-300 mx-auto" />
-              <p className="text-xs font-semibold text-slate-700">Your basket is empty</p>
-              <p className="text-[11px] text-slate-400">
-                Browse the catalog and tap the &quot;+&quot; button on items to add them.
-              </p>
+            <div className="py-10 text-center space-y-2">
+              <ShoppingBag className="w-9 h-9 text-slate-300 mx-auto" />
+              <p className="text-xs font-semibold text-slate-600">Basket is empty</p>
             </div>
           ) : (
             <div className="space-y-4">
+              {/* Items Header + Clear All */}
+              <div className="flex items-center justify-between text-[11px] text-slate-500">
+                <span className="font-bold uppercase tracking-wider">Items</span>
+                <button
+                  type="button"
+                  onClick={onClearCart}
+                  className="font-bold text-rose-600 hover:text-rose-700 hover:underline"
+                >
+                  Clear all
+                </button>
+              </div>
+
               {/* Items List */}
               <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                 {items.map((item) => {
@@ -298,21 +382,17 @@ export default function RequestCartModal({
 
               {/* Separated Requester Form */}
               <form id="bulk-request-form" onSubmit={handleSubmit} className="space-y-3 pt-2 border-t border-slate-100">
-                <p className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
-                  Requester Details
-                </p>
-
                 {/* 1. Name Field */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1.5">
                     <User className="w-3.5 h-3.5 text-[#037ef3]" />
-                    <span>Your Full Name <span className="text-rose-500">*</span></span>
+                    <span>Name <span className="text-rose-500">*</span></span>
                   </label>
                   <input
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Perry"
+                    placeholder="Full name"
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-[#037ef3]"
                     required
                   />
@@ -322,9 +402,9 @@ export default function RequestCartModal({
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1.5">
                     <Building className="w-3.5 h-3.5 text-[#037ef3]" />
-                    <span>Function / Department <span className="text-rose-500">*</span></span>
+                    <span>Function <span className="text-rose-500">*</span></span>
                   </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className={func === 'Other' ? 'grid grid-cols-2 gap-2' : ''}>
                     <select
                       value={func}
                       onChange={(e) => setFunc(e.target.value)}
@@ -337,7 +417,7 @@ export default function RequestCartModal({
                       ))}
                     </select>
 
-                    {func === 'Other' ? (
+                    {func === 'Other' && (
                       <input
                         type="text"
                         value={customFunc}
@@ -346,10 +426,6 @@ export default function RequestCartModal({
                         className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-[#037ef3]"
                         required
                       />
-                    ) : (
-                      <div className="flex items-center px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-500">
-                        AIESEC LCAU
-                      </div>
                     )}
                   </div>
                 </div>
@@ -359,10 +435,10 @@ export default function RequestCartModal({
                   <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center justify-between">
                     <span className="flex items-center gap-1.5">
                       <Calendar className="w-3.5 h-3.5 text-[#037ef3]" />
-                      <span>Event / Purpose <span className="text-rose-500">*</span></span>
+                      <span>Event <span className="text-rose-500">*</span></span>
                     </span>
                     {loadingEvents && (
-                      <span className="text-[10px] text-slate-400">Loading upcoming events...</span>
+                      <span className="text-[10px] text-slate-400">Loading...</span>
                     )}
                   </label>
 
@@ -384,26 +460,11 @@ export default function RequestCartModal({
                       type="text"
                       value={customEvent}
                       onChange={(e) => setCustomEvent(e.target.value)}
-                      placeholder="Enter specific event name or purpose..."
+                      placeholder="Event name or purpose"
                       className="mt-2 w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-[#037ef3]"
                       required
                     />
                   )}
-
-                  <p className="text-[10px] text-slate-400 mt-1">
-                    Recorded in Google Sheets as: &quot;{name.trim() || 'Name'} / {func === 'Other' ? customFunc.trim() || 'Function' : func} / {selectedEvent === '__custom__' ? customEvent.trim() || 'Event' : selectedEvent || 'Event'}&quot;
-                  </p>
-                </div>
-
-                <div className="bg-blue-50/60 border border-blue-100 rounded-xl p-3 text-xs text-slate-600 space-y-1">
-                  <div className="flex items-center gap-1.5 font-semibold text-[#037ef3]">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>How batch requests work</span>
-                  </div>
-                  <p className="text-[11px] leading-relaxed text-slate-500">
-                    Once submitted, all {items.length} items will be reserved under your name as{' '}
-                    <span className="font-semibold text-slate-700">Pending Handover</span>. You can then collect the physical assets from the Asset Holder.
-                  </p>
                 </div>
               </form>
             </div>
@@ -419,7 +480,7 @@ export default function RequestCartModal({
               disabled={loading}
               className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition"
             >
-              Back to Catalog
+              Close
             </button>
 
             <button
@@ -431,10 +492,10 @@ export default function RequestCartModal({
               {loading ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Submitting {items.length} requests...</span>
+                  <span>Submitting...</span>
                 </>
               ) : (
-                <span>Submit Request ({items.length} items)</span>
+                <span>Submit ({items.length})</span>
               )}
             </button>
           </div>

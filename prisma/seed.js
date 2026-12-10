@@ -14,13 +14,13 @@ async function main() {
   const tin = await prisma.user.upsert({
     where: { email: 'nyunttin@aiesec.net' },
     update: {
-      name: 'Tim (Master Tin)',
+      name: 'Tin',
       role: 'holder',
       assignedCategory: 'Stationary & General',
     },
     create: {
       email: 'nyunttin@aiesec.net',
-      name: 'Tim (Master Tin)',
+      name: 'Tin',
       password: tinPasswordHash,
       role: 'holder',
       assignedCategory: 'Stationary & General',
@@ -52,7 +52,7 @@ async function main() {
   const assignments = [
     {
       category: 'Stationary',
-      holderName: 'Tim (Master Tin)',
+      holderName: 'Tin',
       holderEmail: 'nyunttin@aiesec.net',
       storageLocation: 'Student Lounge Locker 4A',
     },
@@ -64,7 +64,7 @@ async function main() {
     },
     {
       category: 'General',
-      holderName: 'Tim (Master Tin)',
+      holderName: 'Tin',
       holderEmail: 'nyunttin@aiesec.net',
       storageLocation: 'Student Lounge Locker 4A',
     },

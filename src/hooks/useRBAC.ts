@@ -18,101 +18,107 @@ export interface RBACState {
   refresh: () => Promise<void>;
 }
 
+interface MeResponse {
+  authenticated: boolean;
+  role: UserRole;
+  user: { id: string; email: string; name?: string; role: UserRole } | null;
+}
+
 export function useRBAC(): RBACState {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [role, setRole] = useState<UserRole>('requester');
   const [loading, setLoading] = useState<boolean>(true);
 
-  const fetchRole = useCallback(async (token: string | undefined) => {
-    if (!token) {
-      setRole('requester');
-      return;
-    }
+  const verifyWithServer = useCallback(async (token: string): Promise<MeResponse | null> => {
     try {
       const res = await fetch('/api/auth/me', {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
       });
-      if (res.ok) {
-        const data = await res.json();
-        setRole(data.role || 'requester');
-      } else {
-        setRole('requester');
-      }
+      if (!res.ok) return null;
+      return (await res.json()) as MeResponse;
     } catch {
-      setRole('requester');
+      return null;
     }
   }, []);
 
+  const syncAuthState = useCallback(
+    async (sbSession: Session | null) => {
+      if (sbSession?.access_token) {
+        const me = await verifyWithServer(sbSession.access_token);
+        setSession(sbSession);
+        setUser(sbSession.user ?? null);
+        setRole(me?.authenticated ? me.role : 'requester');
+        return;
+      }
+
+      const savedCustom =
+        typeof window !== 'undefined' ? localStorage.getItem('lcau_custom_auth') : null;
+      if (savedCustom) {
+        try {
+          const parsed = JSON.parse(savedCustom);
+          const customToken: string = parsed?.token || '';
+          if (customToken) {
+            const me = await verifyWithServer(customToken);
+            if (me?.authenticated && me.user) {
+              setUser({
+                id: me.user.id,
+                email: me.user.email,
+                user_metadata: { name: me.user.name, role: me.role },
+              } as unknown as User);
+              setSession({ access_token: customToken } as Session);
+              setRole(me.role);
+              return;
+            }
+          }
+        } catch {
+          // Malformed JSON
+        }
+        // Token expired, forged, unsigned legacy format, or account disabled -> clean out
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem('lcau_custom_auth');
+        }
+      }
+
+      setUser(null);
+      setSession(null);
+      setRole('requester');
+    },
+    [verifyWithServer]
+  );
+
   const refresh = useCallback(async () => {
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      setSession(session);
-      setUser(session?.user ?? null);
-      if (session?.access_token) {
-        await fetchRole(session.access_token);
-      } else {
-        const savedCustom = typeof window !== 'undefined' ? localStorage.getItem('lcau_custom_auth') : null;
-        if (savedCustom) {
-          try {
-            const parsed = JSON.parse(savedCustom);
-            const customUser = parsed.user || parsed;
-            const customToken = parsed.token || '';
-            setUser({ id: customUser.id, email: customUser.email } as User);
-            setSession({ access_token: customToken } as Session);
-            setRole(customUser.role || 'requester');
-            return;
-          } catch {
-            // ignore
-          }
-        }
-        setRole('requester');
-      }
+      const {
+        data: { session: sbSession },
+      } = await supabase.auth.getSession();
+      await syncAuthState(sbSession);
     } finally {
       setLoading(false);
     }
-  }, [fetchRole]);
+  }, [syncAuthState]);
 
   useEffect(() => {
     refresh();
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      if (session?.access_token) {
-        await fetchRole(session.access_token);
-      } else {
-        const savedCustom = typeof window !== 'undefined' ? localStorage.getItem('lcau_custom_auth') : null;
-        if (savedCustom) {
-          try {
-            const parsed = JSON.parse(savedCustom);
-            const customUser = parsed.user || parsed;
-            const customToken = parsed.token || '';
-            setUser({ id: customUser.id, email: customUser.email } as User);
-            setSession({ access_token: customToken } as Session);
-            setRole(customUser.role || 'requester');
-            return;
-          } catch {
-            // ignore
-          }
-        }
-        setRole('requester');
-      }
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(async (_event, sbSession) => {
+      await syncAuthState(sbSession);
       setLoading(false);
     });
 
     return () => {
       subscription.unsubscribe();
     };
-  }, [refresh, fetchRole]);
+  }, [refresh, syncAuthState]);
 
   const logout = useCallback(async () => {
     if (typeof window !== 'undefined') {
       localStorage.removeItem('lcau_custom_auth');
     }
-    await supabase.auth.signOut();
+    await supabase.auth.signOut().catch(() => undefined);
     setUser(null);
     setSession(null);
     setRole('requester');
@@ -121,7 +127,6 @@ export function useRBAC(): RBACState {
   const isHolder = role === 'holder';
   const isLCVP = role === 'lcvp';
   const isAdmin = isHolder || isLCVP;
-  const canExecuteHandover = isHolder;
 
   return {
     user,
@@ -130,7 +135,7 @@ export function useRBAC(): RBACState {
     isHolder,
     isLCVP,
     isAdmin,
-    canExecuteHandover,
+    canExecuteHandover: isAdmin,
     loading,
     logout,
     refresh,

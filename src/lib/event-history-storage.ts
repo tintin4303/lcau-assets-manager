@@ -168,31 +168,41 @@ export function logBatchRequests(
   writeHistory(records);
 }
 
-export function updateHistoryStatus(
-  category: string,
-  rowIndex: number,
+export function batchUpdateHistoryStatus(
+  items: Array<{ category: string; rowIndex: number }>,
   newStatus: 'loaned' | 'returned'
 ): void {
+  if (items.length === 0) return;
+
   const records = readHistory();
   const now = new Date().toISOString();
 
-  // Find the most recent active record for this category & row
-  for (let i = records.length - 1; i >= 0; i--) {
-    const rec = records[i];
-    if (rec.category === category && rec.rowIndex === rowIndex) {
-      if (newStatus === 'loaned' && rec.status === 'pending') {
-        rec.status = 'loaned';
-        rec.handedOverAt = now;
-        break;
-      } else if (newStatus === 'returned' && (rec.status === 'loaned' || rec.status === 'pending')) {
-        rec.status = 'returned';
-        rec.returnedAt = now;
-        break;
+  for (const item of items) {
+    for (let i = records.length - 1; i >= 0; i--) {
+      const rec = records[i];
+      if (rec.category === item.category && rec.rowIndex === item.rowIndex) {
+        if (newStatus === 'loaned' && rec.status === 'pending') {
+          rec.status = 'loaned';
+          rec.handedOverAt = now;
+          break;
+        } else if (newStatus === 'returned' && (rec.status === 'loaned' || rec.status === 'pending')) {
+          rec.status = 'returned';
+          rec.returnedAt = now;
+          break;
+        }
       }
     }
   }
 
   writeHistory(records);
+}
+
+export function updateHistoryStatus(
+  category: string,
+  rowIndex: number,
+  newStatus: 'loaned' | 'returned'
+): void {
+  batchUpdateHistoryStatus([{ category, rowIndex }], newStatus);
 }
 
 /**

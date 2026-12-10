@@ -34,7 +34,8 @@ export function extractGoogleDriveId(url: string): string | null {
  * Returns a reliable image URL for <img> tags.
  * For Google Drive files, routes through our high-performance /api/image proxy.
  */
-export function getThumbnailUrl(raw: string, _size: 'sm' | 'lg' = 'sm'): string | null {
+export function getThumbnailUrl(raw: string, size: 'sm' | 'lg' = 'sm'): string | null {
+  void size;
   if (!raw || typeof raw !== 'string') return null;
 
   const trimmed = raw.trim();
